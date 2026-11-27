@@ -14,7 +14,7 @@ const i18n = {
     orSay: 'या बोलें "shift start"',
     askMachine: 'Machine number batao',
     machineConfirm: (name) => `${name} — sahi hai?`,
-    noMatchMachine: 'Machine nahi mili. Dobara boliye ya button dabayein.',
+    noMatchMachine: 'Machine samajh nahi aaya, dobara boliye ya button dabaiye',
     inspectionItem: {
       brakes: 'Brakes',
       tyres: 'Tyres',
@@ -48,6 +48,9 @@ const i18n = {
     demoMode: 'Demo mode',
     demoModeOn: 'Demo mode: चालू',
     demoPanelTitle: 'Demo mode (बिना माइक)',
+    micLangHint: 'Hindi mode: हिंदी में बोलें (speak in Hindi)',
+    heardLabel: 'Heard:',
+    debugToggle: 'Debug',
     statusText: {
       OK: 'OK',
       Warning: 'Warning',
@@ -96,7 +99,7 @@ const i18n = {
     orSay: 'or say "shift start"',
     askMachine: 'Tell me the machine number',
     machineConfirm: (name) => `${name} — correct?`,
-    noMatchMachine: 'Machine not found. Please say again or tap a button.',
+    noMatchMachine: 'Could not understand the machine, please say again or tap a button',
     inspectionItem: {
       brakes: 'Brakes',
       tyres: 'Tyres',
@@ -130,6 +133,9 @@ const i18n = {
     demoMode: 'Demo mode',
     demoModeOn: 'Demo mode: ON',
     demoPanelTitle: 'Demo mode (no microphone)',
+    micLangHint: 'English mode: speak in English',
+    heardLabel: 'Heard:',
+    debugToggle: 'Debug',
     statusText: {
       OK: 'OK',
       Warning: 'Warning',

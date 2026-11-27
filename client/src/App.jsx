@@ -4,9 +4,10 @@ import { MACHINES, INSPECTION_ITEMS } from './seedData.js';
 import SupervisorDashboard from './components/SupervisorDashboard.jsx';
 import {
   parseInspection,
+  parseSingleItemAnswer,
   parseWithBackendFallback,
-  classifyClauseStatus,
 } from './parser.js';
+import { matchMachine } from './machineMatcher.js';
 import './App.css';
 
 /* ---- Control-word detection ---- */
@@ -42,16 +43,6 @@ function formatFaultIssue(itemLabel, phrase) {
     }
   }
   return `${itemLabel}: issue`;
-}
-
-/* ---- TTS helper ---- */
-function speak(text, langCode) {
-  if (!window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = langCode;
-  utter.rate = 0.95;
-  window.speechSynthesis.speak(utter);
 }
 
 /* ---- Demo mode sample phrases ---- */
@@ -174,6 +165,59 @@ function MicLevelBar({ level }) {
   );
 }
 
+/* ---- Transcript & Debug Readout ---- */
+function TranscriptBox({ t, interimTranscript, transcript, alternatives, debugMode, onToggleDebug }) {
+  return (
+    <div style={{ width: '100%', maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
+      {interimTranscript && (
+        <p style={{ color: 'var(--text-secondary)', fontSize: 20, fontStyle: 'italic' }}>
+          {interimTranscript}
+        </p>
+      )}
+      {transcript && (
+        <p style={{ color: 'var(--accent)', fontSize: 20 }}>
+          <strong>{t.heardLabel}</strong> "{transcript}"
+        </p>
+      )}
+      <button
+        onClick={onToggleDebug}
+        style={{
+          padding: '4px 12px',
+          borderRadius: 6,
+          fontSize: 13,
+          fontWeight: 600,
+          background: debugMode ? 'var(--accent)' : 'var(--bg-surface)',
+          color: debugMode ? 'var(--bg-dark)' : 'var(--text-muted)',
+          border: '1px solid var(--border)',
+        }}
+      >
+        {t.debugToggle}
+      </button>
+      {debugMode && alternatives.length > 0 && (
+        <div
+          style={{
+            width: '100%',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border)',
+            borderRadius: 8,
+            padding: 10,
+            textAlign: 'left',
+            fontSize: 14,
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {alternatives.map((alt, idx) => (
+            <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span>#{idx + 1}: "{alt.transcript}"</span>
+              <span>{typeof alt.confidence === 'number' ? alt.confidence.toFixed(2) : '—'}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---- Demo Mode Panel ---- */
 function DemoPanel({ title, phrases, onSelect }) {
   return (
@@ -225,7 +269,10 @@ function OperatorFlow({ lang, t, isOnline }) {
   const [checkResults, setCheckResults] = useState([]);
   const [pendingItems, setPendingItems] = useState([]);
   const [listening, setListening] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
   const [transcript, setTranscript] = useState('');
+  const [alternatives, setAlternatives] = useState([]);
+  const [debugMode, setDebugMode] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [showMicBar, setShowMicBar] = useState(false);
   const [demoMode, setDemoMode] = useState(() => {
@@ -233,10 +280,14 @@ function OperatorFlow({ lang, t, isOnline }) {
     return !(window.SpeechRecognition || window.webkitSpeechRecognition);
   });
   const [alertPreview, setAlertPreview] = useState(null);
+  const [machineError, setMachineError] = useState('');
 
   const recognitionRef = useRef(null);
+  const isRecognizingRef = useRef(false);
+  const stepEpochRef = useRef(0);
   const failCountRef = useRef(0);
   const silenceTimerRef = useRef(null);
+  const speakPauseTimerRef = useRef(null);
   const audioStreamRef = useRef(null);
   const audioCtxRef = useRef(null);
   const rafRef = useRef(null);
@@ -290,10 +341,75 @@ function OperatorFlow({ lang, t, isOnline }) {
     }
   }, []);
 
-  useEffect(() => () => stopMicMeter(), [stopMicMeter]);
+  /* Stop any active speech recognition session */
+  const stopListening = useCallback(() => {
+    clearTimeout(silenceTimerRef.current);
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
+      } catch {
+        /* ignore */
+      }
+      recognitionRef.current = null;
+    }
+    isRecognizingRef.current = false;
+    setListening(false);
+    setInterimTranscript('');
+    stopMicMeter();
+  }, [stopMicMeter]);
 
-  /* Start speech recognition */
+  useEffect(() => () => {
+    clearTimeout(speakPauseTimerRef.current);
+    stopListening();
+  }, [stopListening]);
+
+  /* Speak text; stop any active recognition first, wait for end (max 3s) + 300ms pause */
+  const speak = useCallback((text, langCode, onDone) => {
+    stopListening();
+    clearTimeout(speakPauseTimerRef.current);
+
+    let finished = false;
+    let maxTimerId = null;
+
+    const scheduleDone = () => {
+      if (finished) return;
+      finished = true;
+      if (maxTimerId) clearTimeout(maxTimerId);
+      if (onDone) {
+        speakPauseTimerRef.current = setTimeout(onDone, 300);
+      }
+    };
+
+    if (typeof window === 'undefined' || !window.speechSynthesis) {
+      if (onDone) maxTimerId = setTimeout(scheduleDone, 50);
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = langCode;
+    utter.rate = 0.95;
+
+    if (onDone) {
+      utter.onend = scheduleDone;
+      utter.onerror = scheduleDone;
+      maxTimerId = setTimeout(scheduleDone, 3000);
+    }
+
+    try {
+      window.speechSynthesis.speak(utter);
+    } catch {
+      scheduleDone();
+    }
+  }, [stopListening]);
+
+  /* Start speech recognition with interim results, 5 alternatives, and epoch guard */
   const startListening = useCallback((onResult) => {
+    if (isRecognizingRef.current) return;
+
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setDemoMode(true);
@@ -301,64 +417,125 @@ function OperatorFlow({ lang, t, isOnline }) {
       return;
     }
 
+    const myEpoch = stepEpochRef.current;
     const recognition = new SpeechRecognition();
     recognition.lang = t.code;
-    recognition.interimResults = false;
+    recognition.interimResults = true;
     recognition.continuous = false;
-    recognition.maxAlternatives = 1;
+    recognition.maxAlternatives = 5;
     recognitionRef.current = recognition;
+    isRecognizingRef.current = true;
+
+    const handleRetryOnUnclear = () => {
+      if (myEpoch !== stepEpochRef.current) return;
+      failCountRef.current += 1;
+      if (failCountRef.current <= 2) {
+        speak(t.noVoice, t.code, () => {
+          if (myEpoch === stepEpochRef.current) {
+            startListening(onResult);
+          }
+        });
+      }
+    };
 
     recognition.onstart = () => {
+      if (myEpoch !== stepEpochRef.current) {
+        stopListening();
+        return;
+      }
       setListening(true);
       startMicMeter();
     };
+
     recognition.onend = () => {
+      isRecognizingRef.current = false;
+      recognitionRef.current = null;
+      clearTimeout(silenceTimerRef.current);
       setListening(false);
+      setInterimTranscript('');
       stopMicMeter();
     };
 
     recognition.onresult = (event) => {
-      const result = event.results[0][0].transcript;
-      setTranscript(result);
-      failCountRef.current = 0;
+      if (myEpoch !== stepEpochRef.current) return;
+
+      let interim = '';
+      let finalResult = null;
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        if (res.isFinal) {
+          finalResult = res;
+        } else {
+          interim += res[0].transcript;
+        }
+      }
+
+      if (!finalResult) {
+        setInterimTranscript(interim);
+        return;
+      }
+
+      const alts = Array.from(finalResult).map((alt) => ({
+        transcript: (alt.transcript || '').trim(),
+        confidence: alt.confidence,
+      }));
+      const top = alts[0] || { transcript: '', confidence: 0 };
+
       clearTimeout(silenceTimerRef.current);
-      stopMicMeter();
-      onResult(result);
+      stopListening();
+      setAlternatives(alts);
+
+      const isUnclear =
+        !top.transcript ||
+        (typeof top.confidence === 'number' && top.confidence < 0.3);
+
+      if (isUnclear) {
+        handleRetryOnUnclear();
+        return;
+      }
+
+      failCountRef.current = 0;
+      setTranscript(top.transcript);
+      onResult(top.transcript, alts);
     };
 
     recognition.onerror = (event) => {
+      isRecognizingRef.current = false;
+      recognitionRef.current = null;
+      clearTimeout(silenceTimerRef.current);
       setListening(false);
+      setInterimTranscript('');
       stopMicMeter();
+
+      if (myEpoch !== stepEpochRef.current) return;
       if (event.error === 'not-allowed') {
         setDemoMode(true);
         speak(t.micPermDenied, t.code);
         return;
       }
-      failCountRef.current += 1;
-      if (failCountRef.current <= 2) {
-        speak(t.noVoice, t.code);
+      if (event.error !== 'aborted') {
+        handleRetryOnUnclear();
       }
     };
 
     /* Silence timeout: 8 seconds */
     silenceTimerRef.current = setTimeout(() => {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-        stopMicMeter();
-        speak(t.noVoice, t.code);
-      }
+      if (myEpoch !== stepEpochRef.current) return;
+      stopListening();
+      handleRetryOnUnclear();
     }, 8000);
 
     try {
       recognition.start();
     } catch {
-      stopMicMeter();
+      stopListening();
       setDemoMode(true);
     }
-  }, [t, startMicMeter, stopMicMeter]);
+  }, [t, speak, startMicMeter, stopMicMeter, stopListening]);
 
   /* Confirm inspection & save to localStorage */
   const confirmInspection = useCallback((resultsOverride) => {
+    stepEpochRef.current += 1;
     const finalResults = resultsOverride || checkResults;
     const record = {
       id: `insp-${Date.now()}`,
@@ -393,58 +570,65 @@ function OperatorFlow({ lang, t, isOnline }) {
         .map((i) => formatFaultIssue(t.inspectionItem[i.item], i.phrase))
         .join('\n');
       setAlertPreview(alertMsg);
-      speak(t.alertSent, t.code);
-
-      if (issues.some((i) => i.status === 'Critical')) {
-        setTimeout(() => speak(t.criticalWarning, t.code), 2000);
-      }
+      const hasCritical = issues.some((i) => i.status === 'Critical');
+      speak(
+        t.alertSent,
+        t.code,
+        hasCritical ? () => speak(t.criticalWarning, t.code) : undefined
+      );
     }
 
     setStage('done');
-  }, [machine, checkResults, t]);
+  }, [machine, checkResults, t, speak]);
 
-  /* Handle voice or demo input during read-back */
-  const handleReadbackInput = useCallback((text, currentResults) => {
-    if (hasControlWord(text)) {
+  /* Handle voice or demo input during read-back across alternatives */
+  const handleReadbackInput = useCallback((text, currentResults, alts) => {
+    const candidates = alts && alts.length > 0 ? alts.map((a) => a.transcript) : [text];
+    if (candidates.some((c) => hasControlWord(c))) {
       speak(t.controlWordReply, t.code);
       return;
     }
 
     setTranscript(text);
-    const lower = text.toLowerCase();
-    const words = lower.split(/[\s,]+/);
-    const hasDeny = DENY_WORDS.some((w) => words.includes(w));
-    const hasConfirm = CONFIRM_WORDS.some((w) => words.includes(w));
 
-    if (hasDeny) {
-      const parsed = parseInspection(text);
-      if (parsed.length > 0) {
-        const updated = currentResults.map((r) => {
-          const match = parsed.find((p) => p.item === r.item);
-          return match ? { ...r, status: match.status, phrase: match.phrase } : r;
-        });
-        setCheckResults(updated);
-        const issues = updated
-          .filter((r) => r.status !== 'OK')
-          .map((r) => `${t.inspectionItem[r.item]}: ${t.statusText[r.status]}`)
-          .join(', ');
-        speak(t.readback(issues), t.code);
-        if (!demoMode) {
-          setTimeout(() => startListening((nextText) => handleReadbackInput(nextText, updated)), 2000);
+    for (const candidate of candidates) {
+      const words = candidate.toLowerCase().split(/[\s,]+/);
+      if (DENY_WORDS.some((w) => words.includes(w))) {
+        const parsed = parseInspection(candidate);
+        if (parsed.length > 0) {
+          stepEpochRef.current += 1;
+          const updated = currentResults.map((r) => {
+            const match = parsed.find((p) => p.item === r.item);
+            return match ? { ...r, status: match.status, phrase: match.phrase } : r;
+          });
+          setCheckResults(updated);
+          const issues = updated
+            .filter((r) => r.status !== 'OK')
+            .map((r) => `${t.inspectionItem[r.item]}: ${t.statusText[r.status]}`)
+            .join(', ');
+          speak(
+            t.readback(issues),
+            t.code,
+            !demoMode ? () => startListening((nextText, nextAlts) => handleReadbackInput(nextText, updated, nextAlts)) : undefined
+          );
+        } else {
+          speak(
+            t.whichItemToChange,
+            t.code,
+            !demoMode
+              ? () => startListening((nextText, nextAlts) => handleReadbackInput(nextText, currentResults, nextAlts))
+              : undefined
+          );
         }
-      } else {
-        speak(t.whichItemToChange, t.code);
-        if (!demoMode) {
-          setTimeout(() => startListening((nextText) => handleReadbackInput(nextText, currentResults)), 1500);
-        }
+        return;
       }
-      return;
-    }
 
-    if (hasConfirm) {
-      confirmInspection(currentResults);
+      if (CONFIRM_WORDS.some((w) => words.includes(w))) {
+        confirmInspection(currentResults);
+        return;
+      }
     }
-  }, [t, demoMode, startListening, confirmInspection]);
+  }, [t, demoMode, speak, startListening, confirmInspection]);
 
   /* Read back summary and listen for confirmation */
   const doReadback = useCallback((results) => {
@@ -452,23 +636,36 @@ function OperatorFlow({ lang, t, isOnline }) {
       .filter((r) => r.status !== 'OK')
       .map((r) => `${t.inspectionItem[r.item]}: ${t.statusText[r.status]}`)
       .join(', ');
-    speak(t.readback(issues), t.code);
-    if (!demoMode) {
-      setTimeout(() => {
-        startListening((text) => handleReadbackInput(text, results));
-      }, 2000);
-    }
-  }, [t, demoMode, startListening, handleReadbackInput]);
+    speak(
+      t.readback(issues),
+      t.code,
+      !demoMode ? () => startListening((text, alts) => handleReadbackInput(text, results, alts)) : undefined
+    );
+  }, [t, demoMode, speak, startListening, handleReadbackInput]);
 
   /* Shared transcript pipeline for inspection answers (real mic & demo mode) */
-  const processInspectionTranscript = useCallback(async (text, currentPending, currentResults) => {
-    if (hasControlWord(text)) {
+  const processInspectionTranscript = useCallback(async (text, currentPending, currentResults, alts) => {
+    const candidates = alts && alts.length > 0 ? alts.map((a) => a.transcript) : [text];
+    if (candidates.some((c) => hasControlWord(c))) {
       speak(t.controlWordReply, t.code);
       return;
     }
 
+    stepEpochRef.current += 1;
     setTranscript(text);
-    const parsed = await parseWithBackendFallback(text, lang, INSPECTION_ITEMS);
+
+    /* Try backend/local parser across alternatives and pick the first valid item match */
+    let parsed = await parseWithBackendFallback(candidates[0], lang, INSPECTION_ITEMS);
+    if (parsed.length === 0) {
+      for (let i = 1; i < candidates.length; i += 1) {
+        const altParsed = parseInspection(candidates[i]);
+        if (altParsed.length > 0) {
+          parsed = altParsed;
+          break;
+        }
+      }
+    }
+
     const newResults = [...currentResults];
     let newPending = [...currentPending];
 
@@ -481,8 +678,8 @@ function OperatorFlow({ lang, t, isOnline }) {
       });
     } else if (currentPending.length > 0) {
       const item = currentPending[0];
-      const status = classifyClauseStatus(item, text);
-      newResults.push({ item, phrase: text, status, note: '' });
+      const single = parseSingleItemAnswer(item, candidates);
+      if (single) newResults.push(single);
       newPending = newPending.filter((i) => i !== item);
     }
 
@@ -491,82 +688,101 @@ function OperatorFlow({ lang, t, isOnline }) {
 
     if (newPending.length === 0) {
       setStage('readback');
-      setTimeout(() => doReadback(newResults), 500);
+      doReadback(newResults);
     } else {
       const nextLabel = t.inspectionItem[newPending[0]];
-      setTimeout(() => speak(t.askItem(nextLabel), t.code), 500);
-      if (!demoMode) {
-        setTimeout(() => {
-          startListening((nextText) =>
-            processInspectionTranscript(nextText, newPending, newResults)
-          );
-        }, 2000);
-      }
+      speak(
+        t.askItem(nextLabel),
+        t.code,
+        !demoMode
+          ? () =>
+              startListening((nextText, nextAlts) =>
+                processInspectionTranscript(nextText, newPending, newResults, nextAlts)
+              )
+          : undefined
+      );
     }
-  }, [lang, t, demoMode, doReadback, startListening]);
+  }, [lang, t, demoMode, speak, doReadback, startListening]);
 
-  /* Start inspection loop for a selected machine */
+  /* Start inspection loop immediately when a machine is selected */
   const beginInspection = useCallback((selectedMachine) => {
+    stepEpochRef.current += 1;
+    failCountRef.current = 0;
+    const items = [...INSPECTION_ITEMS];
     setMachine(selectedMachine);
+    setMachineError('');
     setTranscript('');
-    speak(t.machineConfirm(selectedMachine.name), t.code);
-    setTimeout(() => {
-      const items = [...INSPECTION_ITEMS];
-      setPendingItems(items);
-      setCheckResults([]);
-      setStage('inspection');
-      speak(t.askItem(t.inspectionItem[items[0]]), t.code);
-      if (!demoMode) {
-        setTimeout(() => {
-          startListening((text) => processInspectionTranscript(text, items, []));
-        }, 1500);
-      }
-    }, 1500);
-  }, [t, demoMode, startListening, processInspectionTranscript]);
+    setAlternatives([]);
+    setPendingItems(items);
+    setCheckResults([]);
+    setStage('inspection');
 
-  /* Machine selection transcript pipeline (real mic & demo mode) */
-  const handleMachineInput = useCallback((text) => {
-    const lower = text.toLowerCase();
+    const prompt = `${t.machineConfirm(selectedMachine.name)} ${t.askItem(t.inspectionItem[items[0]])}`;
+    speak(
+      prompt,
+      t.code,
+      !demoMode ? () => startListening((text, alts) => processInspectionTranscript(text, items, [], alts)) : undefined
+    );
+  }, [t, demoMode, speak, startListening, processInspectionTranscript]);
+
+  /* Machine selection transcript pipeline across alternatives */
+  const handleMachineInput = useCallback((text, alts) => {
+    const candidates = alts && alts.length > 0 ? alts.map((a) => a.transcript) : [text];
     setTranscript(text);
 
-    if (hasControlWord(text)) {
+    if (candidates.some((c) => hasControlWord(c))) {
       speak(t.controlWordReply, t.code);
       return;
     }
 
-    const found = MACHINES.find((m) =>
-      m.aliases.some((a) => lower.includes(a)) || lower.includes(m.name.toLowerCase())
-    );
+    let found = null;
+    for (const candidate of candidates) {
+      found = matchMachine(candidate);
+      if (found) break;
+    }
 
     if (found) {
       beginInspection(found);
     } else {
-      speak(t.noMatchMachine, t.code);
+      setMachineError(t.noMatchMachine);
+      speak(
+        t.noMatchMachine,
+        t.code,
+        !demoMode ? () => startListening((nextText, nextAlts) => handleMachineInput(nextText, nextAlts)) : undefined
+      );
     }
-  }, [t, beginInspection]);
+  }, [t, demoMode, speak, startListening, beginInspection]);
 
   /* Handle mic button or "shift start" in idle stage */
   const startShift = useCallback(() => {
     if (stage !== 'idle') return;
+    stepEpochRef.current += 1;
+    failCountRef.current = 0;
     setStage('machine');
+    setMachineError('');
     setTranscript('');
-    speak(t.askMachine, t.code);
-    if (!demoMode) {
-      setTimeout(() => {
-        startListening((text) => handleMachineInput(text));
-      }, 1500);
-    }
-  }, [stage, t, demoMode, startListening, handleMachineInput]);
+    setAlternatives([]);
+    speak(
+      t.askMachine,
+      t.code,
+      !demoMode ? () => startListening((text, alts) => handleMachineInput(text, alts)) : undefined
+    );
+  }, [stage, t, demoMode, speak, startListening, handleMachineInput]);
 
   /* Reset to start over */
   const resetFlow = useCallback(() => {
+    stepEpochRef.current += 1;
+    stopListening();
+    failCountRef.current = 0;
     setStage('idle');
     setMachine(null);
+    setMachineError('');
     setCheckResults([]);
     setPendingItems([]);
     setTranscript('');
+    setAlternatives([]);
     setAlertPreview(null);
-  }, []);
+  }, [stopListening]);
 
   /* ---- Render ---- */
   return (
@@ -583,6 +799,7 @@ function OperatorFlow({ lang, t, isOnline }) {
           >
             🎤
           </button>
+          <p style={{ fontSize: 16, color: 'var(--text-secondary)' }}>{t.micLangHint}</p>
 
           <button
             onClick={() => setDemoMode((d) => !d)}
@@ -614,9 +831,17 @@ function OperatorFlow({ lang, t, isOnline }) {
       {stage === 'machine' && (
         <div className="hero" style={{ maxWidth: 560 }}>
           <h1 className="hero__heading">{t.askMachine}</h1>
-          {transcript && (
-            <p style={{ color: 'var(--accent)', fontSize: 20 }}>
-              "{transcript}"
+          <TranscriptBox
+            t={t}
+            interimTranscript={interimTranscript}
+            transcript={transcript}
+            alternatives={alternatives}
+            debugMode={debugMode}
+            onToggleDebug={() => setDebugMode((d) => !d)}
+          />
+          {machineError && (
+            <p style={{ color: 'var(--warning)', fontSize: 20, fontWeight: 600 }}>
+              {machineError}
             </p>
           )}
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -642,17 +867,18 @@ function OperatorFlow({ lang, t, isOnline }) {
           </div>
           <button
             className={`mic-btn ${listening ? 'mic-btn--listening' : ''}`}
-            onClick={() => startListening(handleMachineInput)}
+            onClick={() => startListening((text, alts) => handleMachineInput(text, alts))}
             style={{ width: 100, height: 100, fontSize: 40 }}
           >
             🎤
           </button>
+          <p style={{ fontSize: 16, color: 'var(--text-secondary)' }}>{t.micLangHint}</p>
           {listening && showMicBar && <MicLevelBar level={micLevel} />}
           {demoMode && (
             <DemoPanel
               title={t.demoPanelTitle}
               phrases={DEMO_MACHINE_PHRASES}
-              onSelect={handleMachineInput}
+              onSelect={(phrase) => handleMachineInput(phrase)}
             />
           )}
         </div>
@@ -671,22 +897,26 @@ function OperatorFlow({ lang, t, isOnline }) {
               </p>
             </>
           )}
-          {transcript && (
-            <p style={{ color: 'var(--accent)', fontSize: 20 }}>
-              "{transcript}"
-            </p>
-          )}
+          <TranscriptBox
+            t={t}
+            interimTranscript={interimTranscript}
+            transcript={transcript}
+            alternatives={alternatives}
+            debugMode={debugMode}
+            onToggleDebug={() => setDebugMode((d) => !d)}
+          />
           <button
             className={`mic-btn ${listening ? 'mic-btn--listening' : ''}`}
             onClick={() =>
-              startListening((text) =>
-                processInspectionTranscript(text, pendingItems, checkResults)
+              startListening((text, alts) =>
+                processInspectionTranscript(text, pendingItems, checkResults, alts)
               )
             }
             style={{ width: 100, height: 100, fontSize: 40 }}
           >
             🎤
           </button>
+          <p style={{ fontSize: 16, color: 'var(--text-secondary)' }}>{t.micLangHint}</p>
           {listening && showMicBar && <MicLevelBar level={micLevel} />}
 
           {/* Tap fallback buttons */}
@@ -711,6 +941,7 @@ function OperatorFlow({ lang, t, isOnline }) {
                     color: '#fff',
                   }}
                   onClick={() => {
+                    stepEpochRef.current += 1;
                     const item = pendingItems[0];
                     const newResults = [
                       ...checkResults,
@@ -721,9 +952,18 @@ function OperatorFlow({ lang, t, isOnline }) {
                     setPendingItems(newPending);
                     if (newPending.length === 0) {
                       setStage('readback');
-                      setTimeout(() => doReadback(newResults), 500);
+                      doReadback(newResults);
                     } else {
-                      setTimeout(() => speak(t.askItem(t.inspectionItem[newPending[0]]), t.code), 300);
+                      speak(
+                        t.askItem(t.inspectionItem[newPending[0]]),
+                        t.code,
+                        !demoMode
+                          ? () =>
+                              startListening((nextText, nextAlts) =>
+                                processInspectionTranscript(nextText, newPending, newResults, nextAlts)
+                              )
+                          : undefined
+                      );
                     }
                   }}
                 >
@@ -751,11 +991,14 @@ function OperatorFlow({ lang, t, isOnline }) {
           <h2 style={{ fontSize: 22, fontWeight: 700 }}>
             {t.inspectionSummary(machine?.name)}
           </h2>
-          {transcript && (
-            <p style={{ color: 'var(--accent)', fontSize: 20 }}>
-              "{transcript}"
-            </p>
-          )}
+          <TranscriptBox
+            t={t}
+            interimTranscript={interimTranscript}
+            transcript={transcript}
+            alternatives={alternatives}
+            debugMode={debugMode}
+            onToggleDebug={() => setDebugMode((d) => !d)}
+          />
           <div style={{ width: '100%', textAlign: 'left' }}>
             {checkResults.map((r) => (
               <div
@@ -795,12 +1038,13 @@ function OperatorFlow({ lang, t, isOnline }) {
           <button
             className={`mic-btn ${listening ? 'mic-btn--listening' : ''}`}
             onClick={() =>
-              startListening((text) => handleReadbackInput(text, checkResults))
+              startListening((text, alts) => handleReadbackInput(text, checkResults, alts))
             }
             style={{ width: 90, height: 90, fontSize: 36 }}
           >
             🎤
           </button>
+          <p style={{ fontSize: 16, color: 'var(--text-secondary)' }}>{t.micLangHint}</p>
           {listening && showMicBar && <MicLevelBar level={micLevel} />}
 
           {/* Confirmation tap buttons */}
@@ -833,10 +1077,20 @@ function OperatorFlow({ lang, t, isOnline }) {
                 border: '2px solid var(--border)',
               }}
               onClick={() => {
+                stepEpochRef.current += 1;
                 setPendingItems([...INSPECTION_ITEMS]);
                 setCheckResults([]);
                 setStage('inspection');
-                setTimeout(() => speak(t.askItem(t.inspectionItem[INSPECTION_ITEMS[0]]), t.code), 300);
+                speak(
+                  t.askItem(t.inspectionItem[INSPECTION_ITEMS[0]]),
+                  t.code,
+                  !demoMode
+                    ? () =>
+                        startListening((text, alts) =>
+                          processInspectionTranscript(text, [...INSPECTION_ITEMS], [], alts)
+                        )
+                    : undefined
+                );
               }}
             >
               ✗ {t.deny}

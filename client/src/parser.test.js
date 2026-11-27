@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { parseInspection } from './parser.js';
+import {
+  parseInspection,
+  parseSingleItemAnswer,
+  collapseRepeatedWords,
+} from './parser.js';
 
 describe('parseInspection', () => {
   it('parses per-clause severity for multi-item Hinglish utterance', () => {
@@ -101,5 +105,77 @@ describe('parseInspection', () => {
     expect(res[0]).toMatchObject({ item: 'engine_oil', status: 'Warning' });
     expect(res[1]).toMatchObject({ item: 'lights', status: 'OK' });
     expect(parseInspection('')).toEqual([]);
+  });
+});
+
+describe('parseSingleItemAnswer', () => {
+  it('collapses repeated words like "ok ok ok" and "okay okay"', () => {
+    expect(collapseRepeatedWords('ok ok ok')).toBe('ok');
+    expect(collapseRepeatedWords('okay okay')).toBe('okay');
+    expect(collapseRepeatedWords('theek hai theek hai')).toBe('theek hai');
+  });
+
+  it('treats "ok ok ok" as OK for current item', () => {
+    expect(parseSingleItemAnswer('tyres', 'ok ok ok')).toEqual({
+      item: 'tyres',
+      phrase: 'ok',
+      status: 'OK',
+      note: '',
+    });
+  });
+
+  it('treats "okay" and "ओके" as OK', () => {
+    expect(parseSingleItemAnswer('lights', 'okay')?.status).toBe('OK');
+    expect(parseSingleItemAnswer('horn', 'ओके')?.status).toBe('OK');
+  });
+
+  it('treats "theek hai theek hai" and "ठीक है" as OK', () => {
+    expect(parseSingleItemAnswer('engine_oil', 'theek hai theek hai')).toEqual({
+      item: 'engine_oil',
+      phrase: 'theek hai',
+      status: 'OK',
+      note: '',
+    });
+    expect(parseSingleItemAnswer('hydraulic_oil', 'ठीक है')?.status).toBe('OK');
+  });
+
+  it('treats "सब ठीक", "बढ़िया", "all good", and "haan theek" as OK', () => {
+    expect(parseSingleItemAnswer('tyres', 'सब ठीक')?.status).toBe('OK');
+    expect(parseSingleItemAnswer('lights', 'बढ़िया')?.status).toBe('OK');
+    expect(parseSingleItemAnswer('horn', 'all good')?.status).toBe('OK');
+    expect(parseSingleItemAnswer('safety_equipment', 'haan theek')?.status).toBe('OK');
+  });
+
+  it('treats "not ok" and "theek nahi" as Warning for non-critical items', () => {
+    expect(parseSingleItemAnswer('lights', 'not ok')?.status).toBe('Warning');
+    expect(parseSingleItemAnswer('tyres', 'theek nahi')?.status).toBe('Warning');
+    expect(parseSingleItemAnswer('horn', 'ठीक नहीं')?.status).toBe('Warning');
+  });
+
+  it('treats "not ok" as Critical for brakes and boom_arm', () => {
+    expect(parseSingleItemAnswer('brakes', 'not ok')?.status).toBe('Critical');
+    expect(parseSingleItemAnswer('boom_arm', 'ठीक नहीं')?.status).toBe('Critical');
+  });
+
+  it('treats "weak" on brakes as Critical via parseSingleItemAnswer and parseInspection', () => {
+    expect(parseSingleItemAnswer('brakes', 'weak')?.status).toBe('Critical');
+    expect(parseInspection('brake weak')).toEqual([
+      { item: 'brakes', phrase: 'brake weak', status: 'Critical', note: '' },
+    ]);
+  });
+
+  it('treats "kam" or "कमजोर" on tyres as Warning', () => {
+    expect(parseSingleItemAnswer('tyres', 'kam')?.status).toBe('Warning');
+    expect(parseSingleItemAnswer('tyres', 'कमजोर')?.status).toBe('Warning');
+  });
+
+  it('accepts OK if any alternative contains an OK word and no problem word', () => {
+    const res = parseSingleItemAnswer('lights', ['hmmm', 'okay', 'uh']);
+    expect(res).toEqual({
+      item: 'lights',
+      phrase: 'okay',
+      status: 'OK',
+      note: '',
+    });
   });
 });

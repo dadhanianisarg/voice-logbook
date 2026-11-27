@@ -11,6 +11,12 @@ const ITEM_PATTERNS = {
   safety_equipment: ['safety', 'helmet', 'seatbelt', 'seat belt', 'belt', 'सेफ्टी', 'हेलमेट', 'बेल्ट'],
 };
 
+const OK_WORDS = [
+  'ok', 'okay', 'ओके', 'fine', 'good', 'all good',
+  'theek', 'thik', 'theek hai', 'ठीक', 'ठीक है', 'सही', 'सब ठीक',
+  'badhiya', 'बढ़िया', 'haan theek', 'sahi', 'achha', 'accha', 'अच्छा',
+];
+
 const NEGATION_PHRASES = [
   'theek nahi', 'thik nahi', 'sahi nahi', 'ok nahi', 'achha nahi', 'accha nahi',
   'ठीक नहीं', 'सही नहीं', 'अच्छा नहीं',
@@ -26,14 +32,55 @@ const PROBLEM_WORDS = [
 const LEAK_WORDS = ['leak', 'लीक'];
 const VALID_STATUSES = new Set(['OK', 'Warning', 'Critical']);
 
+/** Collapse consecutive repeated words/phrases (e.g. "ok ok ok" -> "ok"). */
+export function collapseRepeatedWords(text) {
+  if (!text || typeof text !== 'string') return '';
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return '';
+
+  /* Collapse consecutive identical single words (case-insensitive) */
+  const deduped = [];
+  for (const tok of tokens) {
+    if (deduped.length === 0 || deduped[deduped.length - 1].toLowerCase() !== tok.toLowerCase()) {
+      deduped.push(tok);
+    }
+  }
+
+  /* Collapse consecutive identical 2-word phrases (e.g. "theek hai theek hai") */
+  const result = [];
+  let i = 0;
+  while (i < deduped.length) {
+    result.push(deduped[i]);
+    if (
+      i + 3 < deduped.length &&
+      deduped[i].toLowerCase() === deduped[i + 2].toLowerCase() &&
+      deduped[i + 1].toLowerCase() === deduped[i + 3].toLowerCase()
+    ) {
+      result.push(deduped[i + 1]);
+      i += 4;
+      while (
+        i + 1 < deduped.length &&
+        deduped[i].toLowerCase() === result[result.length - 2].toLowerCase() &&
+        deduped[i + 1].toLowerCase() === result[result.length - 1].toLowerCase()
+      ) {
+        i += 2;
+      }
+    } else {
+      i += 1;
+    }
+  }
+
+  return result.join(' ');
+}
+
 /** Classify severity for a single clause given the target item id. */
 export function classifyClauseStatus(item, clauseText) {
-  const lower = clauseText.toLowerCase();
-  const isNegated = NEGATION_PHRASES.some((p) => lower.includes(p));
-  const hasProblem = isNegated || PROBLEM_WORDS.some((w) => lower.includes(w));
+  const normalized = collapseRepeatedWords(clauseText).toLowerCase();
+  const isNegated = NEGATION_PHRASES.some((p) => normalized.includes(p));
+  const hasProblem = isNegated || PROBLEM_WORDS.some((w) => normalized.includes(w));
   if (!hasProblem) return 'OK';
 
-  const hasLeak = LEAK_WORDS.some((w) => lower.includes(w));
+  const hasLeak = LEAK_WORDS.some((w) => normalized.includes(w));
   const isCritical =
     item === 'brakes' ||
     item === 'boom_arm' ||
@@ -41,14 +88,28 @@ export function classifyClauseStatus(item, clauseText) {
   return isCritical ? 'Critical' : 'Warning';
 }
 
+function hasOkWord(text) {
+  const normalized = collapseRepeatedWords(text).toLowerCase();
+  return OK_WORDS.some((w) => normalized.includes(w));
+}
+
+function hasProblemOrNegation(text) {
+  const normalized = collapseRepeatedWords(text).toLowerCase();
+  return (
+    NEGATION_PHRASES.some((p) => normalized.includes(p)) ||
+    PROBLEM_WORDS.some((w) => normalized.includes(w))
+  );
+}
+
 /**
  * Split a transcript into clauses and extract mentioned inspection items
  * with per-clause severity (OK, Warning, Critical).
  */
 export function parseInspection(transcript) {
-  if (!transcript || !transcript.trim()) return [];
+  const cleaned = collapseRepeatedWords(transcript);
+  if (!cleaned) return [];
 
-  const clauses = transcript
+  const clauses = cleaned
     .split(/\s*,\s*|\s+(?:aur|and|but|lekin|par|और|लेकिन)\s+/i)
     .map((c) => c.trim())
     .filter(Boolean);
@@ -65,6 +126,32 @@ export function parseInspection(transcript) {
   }
 
   return Array.from(byItem.values());
+}
+
+/**
+ * Parse an answer when the app is asking about ONE specific item.
+ * Accepts either a single transcript string or an array of alternatives.
+ * If any alternative has an OK word and no problem/negation, returns OK.
+ */
+export function parseSingleItemAnswer(item, transcriptOrAlternatives) {
+  const candidates = Array.isArray(transcriptOrAlternatives)
+    ? transcriptOrAlternatives.map((a) => (typeof a === 'string' ? a : a?.transcript || '')).filter(Boolean)
+    : [transcriptOrAlternatives].filter(Boolean);
+
+  if (candidates.length === 0) return null;
+
+  /* If any alternative contains an OK word and no problem/negation, accept as OK */
+  for (const raw of candidates) {
+    const cleaned = collapseRepeatedWords(raw);
+    if (hasOkWord(cleaned) && !hasProblemOrNegation(cleaned)) {
+      return { item, phrase: cleaned, status: 'OK', note: '' };
+    }
+  }
+
+  /* Otherwise classify the top candidate */
+  const topCleaned = collapseRepeatedWords(candidates[0]);
+  const status = classifyClauseStatus(item, topCleaned);
+  return { item, phrase: topCleaned, status, note: '' };
 }
 
 /**
