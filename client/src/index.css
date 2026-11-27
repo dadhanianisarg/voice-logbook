@@ -1,0 +1,58 @@
+/* ---- Global reset and design tokens ---- */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  /* Colours */
+  --bg-dark: #0f1923;
+  --bg-card: #1a2332;
+  --bg-surface: #243447;
+  --accent: #00d4aa;
+  --accent-hover: #00b894;
+  --warning: #f39c12;
+  --critical: #e74c3c;
+  --ok: #2ecc71;
+  --text-primary: #ecf0f1;
+  --text-secondary: #95a5a6;
+  --text-muted: #7f8c8d;
+  --border: #2c3e50;
+
+  /* Sizing – accessibility minimums from spec */
+  --font-min: 20px;
+  --btn-min: 64px;
+
+  /* Spacing */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+}
+
+html, body {
+  height: 100%;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: var(--font-min);
+  background: var(--bg-dark);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- Utility ---- */
+button {
+  cursor: pointer;
+  border: none;
+  font-family: inherit;
+  font-size: var(--font-min);
+}
+
+a { color: var(--accent); }

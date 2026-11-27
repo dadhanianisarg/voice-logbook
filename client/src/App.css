@@ -1,0 +1,314 @@
+/* ---- App shell layout ---- */
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+/* ---- Top bar ---- */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-md) var(--space-lg);
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.topbar__title {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.topbar__title .icon {
+  font-size: 28px;
+}
+
+/* ---- Mode toggle (Operator / Supervisor) ---- */
+.mode-toggle {
+  display: flex;
+  background: var(--bg-surface);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.mode-toggle__btn {
+  padding: 10px 20px;
+  font-size: 16px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: all 0.2s ease;
+  min-height: 48px;
+}
+
+.mode-toggle__btn--active {
+  background: var(--accent);
+  color: var(--bg-dark);
+}
+
+/* ---- Safety banner ---- */
+.safety-banner {
+  background: #1c1c0e;
+  border-bottom: 1px solid var(--warning);
+  padding: var(--space-sm) var(--space-lg);
+  text-align: center;
+  font-size: 14px;
+  color: var(--warning);
+  flex-shrink: 0;
+}
+
+.safety-banner .icon {
+  margin-right: var(--space-xs);
+}
+
+/* ---- Language selector ---- */
+.lang-selector {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  flex-wrap: wrap;
+}
+
+.lang-btn {
+  padding: 10px 20px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 16px;
+  border: 2px solid transparent;
+  transition: all 0.2s ease;
+  min-height: 48px;
+}
+
+.lang-btn--active {
+  background: var(--accent);
+  color: var(--bg-dark);
+  border-color: var(--accent);
+}
+
+/* ---- Main content ---- */
+.main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+  gap: var(--space-lg);
+  text-align: center;
+}
+
+/* ---- Hero / landing ---- */
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-lg);
+  max-width: 480px;
+}
+
+.hero__heading {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.hero__sub {
+  font-size: 20px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* ---- Giant mic button ---- */
+.mic-btn {
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), #00b894);
+  color: var(--bg-dark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 56px;
+  box-shadow: 0 0 40px rgba(0, 212, 170, 0.3);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  position: relative;
+}
+
+.mic-btn:active {
+  transform: scale(0.95);
+}
+
+.mic-btn--listening {
+  animation: pulse 1.5s ease-in-out infinite;
+  box-shadow: 0 0 60px rgba(0, 212, 170, 0.5);
+}
+
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 40px rgba(0, 212, 170, 0.3); }
+  50% { box-shadow: 0 0 80px rgba(0, 212, 170, 0.6); }
+}
+
+.mic-btn__label {
+  font-size: 20px;
+  color: var(--text-secondary);
+  font-weight: 600;
+  margin-top: var(--space-sm);
+}
+
+/* ---- Supervisor dashboard (placeholder) ---- */
+.dashboard {
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.dashboard__heading {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.stat-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-md);
+}
+
+.stat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: var(--space-lg);
+  text-align: center;
+}
+
+.stat-card__value {
+  font-size: 36px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.stat-card__label {
+  font-size: 16px;
+  color: var(--text-secondary);
+  margin-top: var(--space-xs);
+}
+
+.stat-card--critical .stat-card__value {
+  color: var(--critical);
+}
+
+.stat-card--warning .stat-card__value {
+  color: var(--warning);
+}
+
+/* ---- Fault table ---- */
+.fault-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+}
+
+.fault-table th,
+.fault-table td {
+  padding: 12px 16px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.fault-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.fault-table tr:hover td {
+  background: var(--bg-surface);
+}
+
+.badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.badge--critical {
+  background: rgba(231, 76, 60, 0.15);
+  color: var(--critical);
+}
+
+.badge--warning {
+  background: rgba(243, 156, 18, 0.15);
+  color: var(--warning);
+}
+
+.badge--ok {
+  background: rgba(46, 204, 113, 0.15);
+  color: var(--ok);
+}
+
+.simulated-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  background: rgba(243, 156, 18, 0.2);
+  color: var(--warning);
+  margin-left: var(--space-sm);
+  vertical-align: middle;
+}
+
+/* ---- Status dropdown ---- */
+.status-select {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  cursor: pointer;
+  min-height: 40px;
+}
+
+/* ---- Responsive ---- */
+@media (max-width: 480px) {
+  .topbar {
+    flex-direction: column;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+  }
+  .mode-toggle__btn {
+    padding: 8px 14px;
+    font-size: 14px;
+  }
+  .stat-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .fault-table {
+    font-size: 14px;
+  }
+  .fault-table th,
+  .fault-table td {
+    padding: 8px;
+  }
+}
