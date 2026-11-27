@@ -2,49 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import i18n from './i18n.js';
 import { MACHINES, INSPECTION_ITEMS, SERVICE_SCHEDULE } from './seedData.js';
 import SupervisorDashboard from './components/SupervisorDashboard.jsx';
+import { parseInspection } from './parser.js';
 import './App.css';
-
-/* ---- Keyword-based fallback parser ---- */
-function keywordParse(text) {
-  const lower = text.toLowerCase();
-  const results = [];
-
-  /* Synonyms and phonetic variants per inspection item */
-  const itemPatterns = {
-    brakes:           ['brake', 'brek', 'break', 'ब्रेक'],
-    tyres:            ['tyre', 'tire', 'tayar', 'tayyar', 'टायर', 'पहिया'],
-    hydraulic_oil:    ['hydraulic', 'hydro', 'हाइड्रोलिक'],
-    engine_oil:       ['engine oil', 'engine', 'इंजन'],
-    boom_arm:         ['boom', 'arm', 'बूम', 'आर्म'],
-    lights:           ['light', 'headlight', 'लाइट'],
-    horn:             ['horn', 'हॉर्न', 'हार्न'],
-    safety_equipment: ['safety', 'belt', 'helmet', 'सेफ्टी', 'हेलमेट'],
-  };
-
-  /* Status keywords */
-  const okWords = ['theek', 'thik', 'sahi', 'ok', 'good', 'fine', 'chal', 'baj', 'laga', 'badhiya', 'ठीक', 'सही'];
-  const warnWords = ['kam', 'thoda', 'weak', 'low', 'loose', 'noise', 'awaaz', 'आवाज', 'कम', 'थोड़ा'];
-  const critWords = ['leak', 'toot', 'kharab', 'broken', 'fail', 'nahi', 'crack', 'टूट', 'खराब', 'लीक'];
-
-  /* Critical-by-default items */
-  const criticalItems = new Set(['brakes', 'hydraulic_oil', 'boom_arm']);
-
-  for (const [item, patterns] of Object.entries(itemPatterns)) {
-    const matched = patterns.some((p) => lower.includes(p));
-    if (!matched) continue;
-
-    /* Determine status from nearby words */
-    let status = 'OK';
-    if (critWords.some((w) => lower.includes(w))) {
-      status = 'Critical';
-    } else if (warnWords.some((w) => lower.includes(w))) {
-      status = criticalItems.has(item) ? 'Critical' : 'Warning';
-    }
-
-    results.push({ item, phrase: text, status, note: '' });
-  }
-  return results;
-}
 
 /* ---- Control-word detection ---- */
 const CONTROL_WORDS = ['lift', 'stop', 'move', 'lower', 'swing', 'rotate', 'hoist', 'upar', 'neeche', 'ruko', 'chalo'];
@@ -271,7 +230,7 @@ function OperatorFlow({ lang, t }) {
         }
 
         /* Parse the answer */
-        const parsed = keywordParse(text);
+        const parsed = parseInspection(text);
 
         /* Determine which items the answer covers */
         const coveredKeys = parsed.map((p) => p.item);
@@ -467,7 +426,7 @@ function OperatorFlow({ lang, t }) {
                   speak(t.controlWordReply, t.code);
                   return;
                 }
-                const parsed = keywordParse(text);
+                const parsed = parseInspection(text);
                 const newResults = [...checkResults];
                 let newPending = [...pendingItems];
 
