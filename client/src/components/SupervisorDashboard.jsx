@@ -5,6 +5,7 @@ import { FAULTS, PAST_INSPECTIONS, MACHINES } from '../seedData.js';
 /* ---- Supervisor Dashboard component ---- */
 export default function SupervisorDashboard({ lang }) {
   const t = i18n[lang];
+  const [confirmReset, setConfirmReset] = useState(false);
   const [faults, setFaults] = useState(() => {
     /* Merge seeded faults with any saved in localStorage */
     const saved = JSON.parse(localStorage.getItem('vl_faults') || '[]');
@@ -39,6 +40,14 @@ export default function SupervisorDashboard({ lang }) {
     });
   }, []);
 
+  /* Restore seeded demo data in localStorage */
+  const handleResetDemoData = useCallback(() => {
+    localStorage.setItem('vl_faults', JSON.stringify(FAULTS));
+    localStorage.removeItem('vl_inspections');
+    setFaults([...FAULTS]);
+    setConfirmReset(false);
+  }, []);
+
   /* Format time for display */
   const fmtTime = (iso) => {
     try {
@@ -61,7 +70,62 @@ export default function SupervisorDashboard({ lang }) {
 
   return (
     <div className="dashboard">
-      <h2 className="dashboard__heading">{t.dashTitle}</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <h2 className="dashboard__heading">{t.dashTitle}</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="simulated-badge">{t.simulatedDemoData}</span>
+          {!confirmReset ? (
+            <button
+              onClick={() => setConfirmReset(true)}
+              style={{
+                padding: '8px 14px',
+                borderRadius: 8,
+                fontSize: 14,
+                fontWeight: 600,
+                background: 'var(--bg-surface)',
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--border)',
+                minHeight: 40,
+              }}
+            >
+              {t.resetDemoData}
+            </button>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 14, color: 'var(--warning)' }}>{t.resetDemoConfirm}</span>
+              <button
+                onClick={handleResetDemoData}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  fontSize: 14,
+                  fontWeight: 700,
+                  background: 'var(--critical)',
+                  color: '#fff',
+                  minHeight: 40,
+                }}
+              >
+                {t.confirmReset}
+              </button>
+              <button
+                onClick={() => setConfirmReset(false)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  fontSize: 14,
+                  fontWeight: 600,
+                  background: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)',
+                  minHeight: 40,
+                }}
+              >
+                {t.cancel}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Summary stat cards */}
       <div className="stat-cards">
@@ -90,7 +154,6 @@ export default function SupervisorDashboard({ lang }) {
       {/* Fault log table */}
       <h3 style={{ fontSize: '20px', fontWeight: 700 }}>{t.faultLog}</h3>
 
-      {/* Mobile-friendly: horizontal scroll wrapper */}
       <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
         <table className="fault-table">
           <thead>
@@ -115,7 +178,7 @@ export default function SupervisorDashboard({ lang }) {
                   <span
                     className={`badge badge--${f.severity === 'Critical' ? 'critical' : f.severity === 'Warning' ? 'warning' : 'ok'}`}
                   >
-                    {f.severity}
+                    {t.statusText[f.severity] || f.severity}
                   </span>
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>{fmtTime(f.time)}</td>

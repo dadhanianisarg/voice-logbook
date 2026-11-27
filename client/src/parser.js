@@ -24,6 +24,22 @@ const PROBLEM_WORDS = [
 ];
 
 const LEAK_WORDS = ['leak', 'लीक'];
+const VALID_STATUSES = new Set(['OK', 'Warning', 'Critical']);
+
+/** Classify severity for a single clause given the target item id. */
+export function classifyClauseStatus(item, clauseText) {
+  const lower = clauseText.toLowerCase();
+  const isNegated = NEGATION_PHRASES.some((p) => lower.includes(p));
+  const hasProblem = isNegated || PROBLEM_WORDS.some((w) => lower.includes(w));
+  if (!hasProblem) return 'OK';
+
+  const hasLeak = LEAK_WORDS.some((w) => lower.includes(w));
+  const isCritical =
+    item === 'brakes' ||
+    item === 'boom_arm' ||
+    (item === 'hydraulic_oil' && hasLeak);
+  return isCritical ? 'Critical' : 'Warning';
+}
 
 /**
  * Split a transcript into clauses and extract mentioned inspection items
@@ -41,25 +57,52 @@ export function parseInspection(transcript) {
 
   for (const clause of clauses) {
     const lower = clause.toLowerCase();
-    const isNegated = NEGATION_PHRASES.some((p) => lower.includes(p));
-    const hasProblem = isNegated || PROBLEM_WORDS.some((w) => lower.includes(w));
-    const hasLeak = LEAK_WORDS.some((w) => lower.includes(w));
-
     for (const [item, patterns] of Object.entries(ITEM_PATTERNS)) {
       if (!patterns.some((p) => lower.includes(p))) continue;
-
-      let status = 'OK';
-      if (hasProblem) {
-        const isCritical =
-          item === 'brakes' ||
-          item === 'boom_arm' ||
-          (item === 'hydraulic_oil' && hasLeak);
-        status = isCritical ? 'Critical' : 'Warning';
-      }
-
+      const status = classifyClauseStatus(item, clause);
       byItem.set(item, { item, phrase: clause, status, note: '' });
     }
   }
 
   return Array.from(byItem.values());
+}
+
+/**
+ * Try POST /api/parse; on any error, invalid JSON, or invalid schema,
+ * silently fall back to local parseInspection(text).
+ */
+export async function parseWithBackendFallback(text, language, items) {
+  try {
+    const res = await fetch('/api/parse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, language, items }),
+    });
+    if (!res.ok) return parseInspection(text);
+
+    const data = await res.json();
+    if (!data || data.error || !Array.isArray(data.results)) {
+      return parseInspection(text);
+    }
+
+    const allowed = new Set(items || Object.keys(ITEM_PATTERNS));
+    const valid = data.results.every(
+      (r) =>
+        r &&
+        typeof r === 'object' &&
+        allowed.has(r.item) &&
+        VALID_STATUSES.has(r.status) &&
+        typeof r.phrase === 'string'
+    );
+    if (!valid) return parseInspection(text);
+
+    return data.results.map((r) => ({
+      item: r.item,
+      phrase: r.phrase,
+      status: r.status,
+      note: typeof r.note === 'string' ? r.note : '',
+    }));
+  } catch {
+    return parseInspection(text);
+  }
 }

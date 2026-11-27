@@ -6,6 +6,42 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = 3000;
 
+const VALID_ITEMS = new Set([
+  'brakes',
+  'tyres',
+  'hydraulic_oil',
+  'engine_oil',
+  'boom_arm',
+  'lights',
+  'horn',
+  'safety_equipment',
+]);
+const VALID_STATUSES = new Set(['OK', 'Warning', 'Critical']);
+
+/* Validate and normalize LLM output against [{ item, phrase, status, note }] */
+function validateResults(raw, allowedItems) {
+  if (!Array.isArray(raw)) return null;
+  const allowed = Array.isArray(allowedItems) && allowedItems.length > 0
+    ? new Set(allowedItems)
+    : VALID_ITEMS;
+
+  const cleaned = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') return null;
+    if (!allowed.has(entry.item)) return null;
+    if (!VALID_STATUSES.has(entry.status)) return null;
+    if (typeof entry.phrase !== 'string') return null;
+
+    cleaned.push({
+      item: entry.item,
+      phrase: entry.phrase,
+      status: entry.status,
+      note: typeof entry.note === 'string' ? entry.note : '',
+    });
+  }
+  return cleaned;
+}
+
 /* JSON body parsing */
 app.use(express.json());
 
@@ -19,23 +55,28 @@ app.post('/api/parse', async (req, res) => {
     return res.json({ error: 'key not set' });
   }
 
-  const { text, lang } = req.body;
-  if (!text) {
+  const { text, language, lang, items } = req.body || {};
+  if (!text || typeof text !== 'string') {
     return res.status(400).json({ error: 'text is required' });
   }
 
+  const targetLang = language || lang || 'Hindi';
+  const itemList = Array.isArray(items) && items.length > 0
+    ? items.join(', ')
+    : Array.from(VALID_ITEMS).join(', ');
+
   /* Build LLM prompt for structured extraction */
   const systemPrompt = `You are a voice inspection parser for heavy-machine operators in India.
-The operator speaks in ${lang || 'Hindi'} mixed with English words (Hinglish/Tanglish/Tenglish).
+The operator speaks in ${targetLang} mixed with English words (Hinglish/English/Hindi).
 Extract inspection results from their speech.
 
-Inspection items: brakes, tyres, hydraulic_oil, engine_oil, boom_arm, lights, horn, safety_equipment.
+Inspection items: ${itemList}.
 
 Status rules:
-- "theek", "sahi", "ok", "good", "fine", "chal raha" → OK
-- "kam", "thoda weak", "low", "loose", "noise" → Warning
+- "theek", "sahi", "ok", "good", "fine", "achha" → OK
+- "kam", "thoda weak", "low", "loose", "noise", "theek nahi", "sahi nahi" → Warning
 - "leak", "toot", "kharab", "broken", "fail", "nahi chal raha" → Critical
-- Brake, hydraulic leak, and boom/arm faults default to Critical unless clearly minor.
+- Brake problems, hydraulic leaks, and boom/arm problems are Critical; other problems are Warning.
 
 Handle phonetic variants: "brek"/"break" = brake, "tayar" = tyre, etc.
 
@@ -43,7 +84,6 @@ Return ONLY a JSON array of objects: [{ "item": "...", "phrase": "original words
 Only include items mentioned in the text.`;
 
   try {
-    /* Call Gemini API */
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
     const response = await fetch(apiUrl, {
@@ -61,9 +101,7 @@ Only include items mentioned in the text.`;
     });
 
     if (!response.ok) {
-      const errBody = await response.text();
-      console.error('LLM API error:', response.status, errBody);
-      return res.json({ error: 'LLM request failed', details: errBody });
+      return res.json({ error: 'LLM request failed' });
     }
 
     const data = await response.json();
@@ -73,12 +111,15 @@ Only include items mentioned in the text.`;
       return res.json({ error: 'Empty LLM response' });
     }
 
-    /* Parse the JSON from the LLM response */
     const parsed = JSON.parse(content);
-    return res.json({ results: parsed });
-  } catch (err) {
-    console.error('Parse error:', err.message);
-    return res.json({ error: err.message });
+    const validated = validateResults(parsed, items);
+    if (!validated) {
+      return res.json({ error: 'Invalid LLM output schema' });
+    }
+
+    return res.json({ results: validated });
+  } catch {
+    return res.json({ error: 'Parse failed' });
   }
 });
 
