@@ -67,7 +67,7 @@ function speak(text, langCode) {
 /* ---- Main App ---- */
 export default function App() {
   const [mode, setMode] = useState('operator');  // 'operator' | 'supervisor'
-  const [lang, setLang] = useState('hi');         // 'hi' | 'ta' | 'te' | 'en'
+  const [lang, setLang] = useState('hi');         // 'hi' | 'en'
   const t = i18n[lang];
 
   return (
