@@ -67,7 +67,19 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [aiEnabled, setAiEnabled] = useState(false);
   const t = i18n[lang];
+
+  useEffect(() => {
+    fetch('/api/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.aiEnabled === 'boolean') {
+          setAiEnabled(data.aiEnabled);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const goOnline = () => setIsOnline(true);
@@ -87,6 +99,17 @@ export default function App() {
         <div className="topbar__title">
           <span className="icon">🎙️</span>
           {t.appTitle}
+          <span
+            className="badge"
+            style={{
+              fontSize: 12,
+              background: aiEnabled ? 'rgba(0, 212, 170, 0.15)' : 'var(--bg-surface)',
+              color: aiEnabled ? 'var(--accent)' : 'var(--text-secondary)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            {aiEnabled ? t.aiModeBadge : t.keywordModeBadge}
+          </span>
           {!isOnline && (
             <span className="simulated-badge" style={{ fontSize: 12 }}>
               {t.savedOffline}
@@ -130,7 +153,7 @@ export default function App() {
 
       {/* Route based on mode */}
       {mode === 'operator' ? (
-        <OperatorFlow lang={lang} t={t} isOnline={isOnline} />
+        <OperatorFlow lang={lang} t={t} isOnline={isOnline} aiEnabled={aiEnabled} />
       ) : (
         <SupervisorDashboard lang={lang} />
       )}
@@ -262,7 +285,7 @@ function DemoPanel({ title, phrases, onSelect }) {
 }
 
 /* ---- Operator Flow ---- */
-function OperatorFlow({ lang, t, isOnline }) {
+function OperatorFlow({ lang, t, isOnline, aiEnabled }) {
   /* Flow stages: idle → machine → inspection → readback → done */
   const [stage, setStage] = useState('idle');
   const [machine, setMachine] = useState(null);
@@ -281,6 +304,7 @@ function OperatorFlow({ lang, t, isOnline }) {
   });
   const [alertPreview, setAlertPreview] = useState(null);
   const [machineError, setMachineError] = useState('');
+  const [usedFallback, setUsedFallback] = useState(false);
 
   const recognitionRef = useRef(null);
   const isRecognizingRef = useRef(false);
@@ -551,19 +575,60 @@ function OperatorFlow({ lang, t, isOnline }) {
     const faults = JSON.parse(localStorage.getItem('vl_faults') || '[]');
     const issues = finalResults.filter((r) => r.status !== 'OK');
 
-    issues.forEach((issue) => {
-      faults.push({
+    const newFaults = issues.map((issue) => {
+      const label = t.inspectionItem[issue.item];
+      const reason = issue.status === 'Critical' ? 'safety-critical fault' : 'needs attention';
+      const defaultSummary = `${label}: "${issue.phrase}" — ${reason} (${issue.status})`;
+      return {
         id: `fault-${Date.now()}-${issue.item}`,
         machineId: machine?.id,
         operator: t.currentOperator,
-        issue: formatFaultIssue(t.inspectionItem[issue.item], issue.phrase),
+        issue: formatFaultIssue(label, issue.phrase),
         phrase: issue.phrase,
+        summary: defaultSummary,
         severity: issue.severity || issue.status,
         time: new Date().toISOString(),
         status: 'Open',
-      });
+        _rawItem: issue.item,
+      };
     });
+
+    newFaults.forEach(({ _rawItem, ...clean }) => faults.push(clean));
     localStorage.setItem('vl_faults', JSON.stringify(faults));
+
+    /* Asynchronously enrich fault summaries via /api/summarize */
+    if (newFaults.length > 0) {
+      Promise.all(
+        newFaults.map(async (nf) => {
+          try {
+            const res = await fetch('/api/summarize', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                item: nf._rawItem,
+                status: nf.severity,
+                phrase: nf.phrase,
+                language: lang,
+              }),
+            });
+            if (!res.ok) return null;
+            const data = await res.json();
+            return data?.summary ? { id: nf.id, summary: data.summary } : null;
+          } catch {
+            return null;
+          }
+        })
+      ).then((updates) => {
+        const valid = updates.filter(Boolean);
+        if (valid.length === 0) return;
+        const stored = JSON.parse(localStorage.getItem('vl_faults') || '[]');
+        const next = stored.map((f) => {
+          const hit = valid.find((u) => u.id === f.id);
+          return hit ? { ...f, summary: hit.summary } : f;
+        });
+        localStorage.setItem('vl_faults', JSON.stringify(next));
+      });
+    }
 
     if (issues.length > 0) {
       const alertMsg = issues
@@ -655,7 +720,12 @@ function OperatorFlow({ lang, t, isOnline }) {
     setTranscript(text);
 
     /* Try backend/local parser across alternatives and pick the first valid item match */
-    let parsed = await parseWithBackendFallback(candidates[0], lang, INSPECTION_ITEMS);
+    let parsed = await parseWithBackendFallback(
+      candidates[0],
+      lang,
+      INSPECTION_ITEMS,
+      (fellBack) => setUsedFallback(Boolean(aiEnabled && fellBack))
+    );
     if (parsed.length === 0) {
       for (let i = 1; i < candidates.length; i += 1) {
         const altParsed = parseInspection(candidates[i]);
@@ -894,6 +964,11 @@ function OperatorFlow({ lang, t, isOnline }) {
               </h1>
               <p className="hero__sub" style={{ fontSize: 20 }}>
                 {t.itemsDone(checkResults.length, INSPECTION_ITEMS.length)}
+                {usedFallback && (
+                  <span className="simulated-badge" style={{ marginLeft: 10 }}>
+                    {t.keywordFallbackBadge}
+                  </span>
+                )}
               </p>
             </>
           )}

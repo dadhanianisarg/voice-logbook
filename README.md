@@ -10,7 +10,13 @@ docker compose up --build
 
 Open [http://localhost:3000](http://localhost:3000).
 
-No `.env` file or API keys are needed. The app starts with keyword-based parsing. To enable LLM-powered parsing, copy `.env.example` to `.env` and add your Gemini API key.
+No `.env` file or API keys are needed. The app starts in Keyword mode and works end-to-end.
+
+## Optional AI mode
+
+- `LLM_API_KEY` and `LLM_MODEL` (see `.env.example`) are **optional** and **never committed**.
+- When `LLM_API_KEY` is set on the server, `/api/status` reports `{ aiEnabled: true }` and `/api/parse`, `/api/summarize`, and `/api/shift-summary` use the configured LLM (with a 4-second timeout and rate limit).
+- Without a key—or on any timeout, network error, or invalid response—the app automatically falls back to local keyword parsing (`parseInspection`) and template/rule-based summaries.
 
 ## Development
 

@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   parseInspection,
   parseSingleItemAnswer,
+  parseWithBackendFallback,
   collapseRepeatedWords,
 } from './parser.js';
 
@@ -177,5 +178,54 @@ describe('parseSingleItemAnswer', () => {
       status: 'OK',
       note: '',
     });
+  });
+});
+
+describe('parseWithBackendFallback', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('falls back to parseInspection when /api/parse returns { error: "key not set" }', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ error: 'key not set' }),
+    }));
+    const onFallback = vi.fn();
+    const res = await parseWithBackendFallback('brake weak', 'hi', ['brakes'], onFallback);
+    expect(res).toEqual([{ item: 'brakes', phrase: 'brake weak', status: 'Critical', note: '' }]);
+    expect(onFallback).toHaveBeenCalledWith(true);
+  });
+
+  it('falls back to parseInspection when fetch rejects or returns HTTP 500', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')));
+    const onFallback = vi.fn();
+    const res = await parseWithBackendFallback('tyre kam hai', 'hi', ['tyres'], onFallback);
+    expect(res).toEqual([{ item: 'tyres', phrase: 'tyre kam hai', status: 'Warning', note: '' }]);
+    expect(onFallback).toHaveBeenCalledWith(true);
+  });
+
+  it('falls back when LLM returns invalid schema', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ results: [{ item: 'unknown_item', status: 'OK', phrase: 'x' }] }),
+    }));
+    const onFallback = vi.fn();
+    const res = await parseWithBackendFallback('horn theek hai', 'hi', ['horn'], onFallback);
+    expect(res).toEqual([{ item: 'horn', phrase: 'horn theek hai', status: 'OK', note: '' }]);
+    expect(onFallback).toHaveBeenCalledWith(true);
+  });
+
+  it('uses backend results without fallback when /api/parse returns valid schema', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: [{ item: 'brakes', phrase: 'brake weak', status: 'Critical', note: 'AI parsed' }],
+      }),
+    }));
+    const onFallback = vi.fn();
+    const res = await parseWithBackendFallback('brake weak', 'hi', ['brakes'], onFallback);
+    expect(res).toEqual([{ item: 'brakes', phrase: 'brake weak', status: 'Critical', note: 'AI parsed' }]);
+    expect(onFallback).toHaveBeenCalledWith(false);
   });
 });

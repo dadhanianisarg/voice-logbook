@@ -156,20 +156,25 @@ export function parseSingleItemAnswer(item, transcriptOrAlternatives) {
 
 /**
  * Try POST /api/parse; on any error, invalid JSON, or invalid schema,
- * silently fall back to local parseInspection(text).
+ * silently fall back to local parseInspection(text) and notify onFallback.
  */
-export async function parseWithBackendFallback(text, language, items) {
+export async function parseWithBackendFallback(text, language, items, onFallback) {
+  const safeText = typeof text === 'string' ? text.slice(0, 500) : '';
   try {
     const res = await fetch('/api/parse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, language, items }),
+      body: JSON.stringify({ text: safeText, language, items }),
     });
-    if (!res.ok) return parseInspection(text);
+    if (!res.ok) {
+      onFallback?.(true);
+      return parseInspection(safeText);
+    }
 
     const data = await res.json();
     if (!data || data.error || !Array.isArray(data.results)) {
-      return parseInspection(text);
+      onFallback?.(true);
+      return parseInspection(safeText);
     }
 
     const allowed = new Set(items || Object.keys(ITEM_PATTERNS));
@@ -181,8 +186,12 @@ export async function parseWithBackendFallback(text, language, items) {
         VALID_STATUSES.has(r.status) &&
         typeof r.phrase === 'string'
     );
-    if (!valid) return parseInspection(text);
+    if (!valid) {
+      onFallback?.(true);
+      return parseInspection(safeText);
+    }
 
+    onFallback?.(false);
     return data.results.map((r) => ({
       item: r.item,
       phrase: r.phrase,
@@ -190,6 +199,7 @@ export async function parseWithBackendFallback(text, language, items) {
       note: typeof r.note === 'string' ? r.note : '',
     }));
   } catch {
-    return parseInspection(text);
+    onFallback?.(true);
+    return parseInspection(safeText);
   }
 }
