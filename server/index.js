@@ -263,10 +263,14 @@ app.get('*', (_req, res) => {
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 
-/* ---- Start ---- */
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Voice Logbook server listening on http://localhost:${PORT}`);
-  if (!process.env.LLM_API_KEY) {
-    console.log('AI mode: off (LLM_API_KEY not set — using keyword mode)');
-  }
-});
+/* ---- Start (skip listen when running on Vercel serverless) ---- */
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Voice Logbook server listening on http://localhost:${PORT}`);
+    if (!process.env.LLM_API_KEY) {
+      console.log('AI mode: off (LLM_API_KEY not set — using keyword mode)');
+    }
+  });
+}
+
+export default app;
